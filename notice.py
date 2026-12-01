@@ -10,7 +10,7 @@ from pathlib import Path
 
 NEWS_URL = "https://www.naddic.co.kr/ko/game/cls/news"
 BASE = "https://www.naddic.co.kr"
-CATEGORIES = {"공지사항", "점검", "업데이트"}  # 이벤트, 상품, GM노트도 원하면 추가
+CATEGORIES = {"공지사항", "점검", "업데이트", "GM노트"}  # 이벤트, 상품도 원하면 추가
 REDIRECT_URI = "https://localhost"
 STATE = Path(__file__).with_name("last_seen.txt")
 
