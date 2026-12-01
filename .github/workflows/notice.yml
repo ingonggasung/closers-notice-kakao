@@ -43,7 +43,7 @@ jobs:
             openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/new_refresh_token" -out token.enc -pass env:STATE_KEY
             git add token.enc
           fi
-          [ -f last_seen.txt ] && git add last_seen.txt
+          git add state.json
           git diff --cached --quiet && exit 0
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -m "update state"
           git push

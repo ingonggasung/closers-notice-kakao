@@ -5,14 +5,15 @@
   python notice.py --auth CODE     # 최초 1회: 인가 코드로 refresh token 발급
 환경변수: KAKAO_REST_KEY, KAKAO_CLIENT_SECRET, KAKAO_REFRESH_TOKEN(부계정), KAKAO_FRIEND_UUID(본계정)
 """
-import json, os, re, sys, urllib.parse, urllib.request
+import hashlib, json, os, re, sys, urllib.parse, urllib.request
 from pathlib import Path
 
 NEWS_URL = "https://www.naddic.co.kr/ko/game/cls/news"
 BASE = "https://www.naddic.co.kr"
 CATEGORIES = {"공지사항", "점검", "업데이트", "GM노트"}  # 이벤트, 상품도 원하면 추가
 REDIRECT_URI = "https://localhost"
-STATE = Path(__file__).with_name("last_seen.txt")
+STATE = Path(__file__).with_name("state.json")
+OLD_STATE = Path(__file__).with_name("last_seen.txt")
 
 ITEM_RE = re.compile(
     r'<a class="tag-[^"]*" href="([^"]*contentNo=(\d+))">\[([^\]]+)\]</a>\s*'
@@ -55,6 +56,14 @@ def send(access, text, link):
          {"Authorization": f"Bearer {access}"})
 
 
+def fingerprint(title, html):
+    """제목 + 본문(news-text ~ 목록 스크립트 전) 해시. 푸터 등 매번 바뀌는 부분은 제외."""
+    body = html.split('class="news-text">', 1)[-1].split("<script", 1)[0]
+    if body == html:
+        sys.exit("본문을 못 찾음: 사이트 구조가 바뀐 듯")
+    return hashlib.sha256((title + body).encode()).hexdigest()[:16]
+
+
 def main():
     if os.environ.get("KEEPALIVE"):  # 하루 1번: 공지가 없어도 토큰 갱신 기회 확보
         get_access()
@@ -64,23 +73,39 @@ def main():
     if not items:
         sys.exit("공지 목록을 못 찾음: 사이트 구조가 바뀐 듯")  # 워크플로 실패 -> GitHub가 메일로 알려줌
 
-    if not STATE.exists():  # 첫 실행: 기존 글로 알림 폭탄 방지
-        STATE.write_text(str(max(i[0] for i in items)))
-        return
+    if STATE.exists():
+        state = json.loads(STATE.read_text())
+    elif OLD_STATE.exists():  # 예전 last_seen.txt에서 이전
+        state = {"last": int(OLD_STATE.read_text()), "hash": {}}
+        OLD_STATE.unlink()
+    else:  # 첫 실행: 기존 글로 알림 폭탄 방지
+        state = {"last": max(i[0] for i in items), "hash": {}}
 
-    last = int(STATE.read_text())
-    new = sorted(i for i in items if i[0] > last)
-    if not new:
-        return
-
-    access = get_access()
+    old_hash, new_hash = state["hash"], {}
+    access = None
     try:
-        for no, cat, title, link in new:
-            if cat in CATEGORIES:
-                send(access,f"[클로저스 {cat}]\n{title}", link)
-            last = no  # 보낸 것까지만 저장 -> 실패하면 다음 실행 때 재시도
+        # ponytail: 목록 첫 페이지의 알림 대상 글(~10개)을 5분마다 전부 다시 받음. 부담되면 최신 N개로 줄일 것
+        for no, cat, title, link in sorted(items):
+            if cat not in CATEGORIES:
+                state["last"] = max(state["last"], no)
+                continue
+            h = fingerprint(title, http(link))
+            if no > state["last"]:
+                msg = f"[클로저스 {cat}]\n{title}"
+            elif str(no) in old_hash and old_hash[str(no)] != h:
+                msg = f"[클로저스 {cat} 수정]\n{title}"
+            else:
+                msg = None  # 변화 없음, 또는 처음 기록하는 기존 글
+            if msg:
+                access = access or get_access()
+                send(access, msg, link)
+            new_hash[str(no)] = h  # 보낸 것까지만 저장 -> 실패하면 다음 실행 때 재시도
+            state["last"] = max(state["last"], no)
     finally:
-        STATE.write_text(str(last))
+        # 이번에 못 본 글의 해시는 유지(실패 시 재시도용), 목록에서 빠진 글은 정리
+        on_page = {str(i[0]) for i in items}
+        state["hash"] = {k: v for k, v in {**old_hash, **new_hash}.items() if k in on_page}
+        STATE.write_text(json.dumps(state, indent=1))
 
 
 if __name__ == "__main__":
