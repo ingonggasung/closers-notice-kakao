@@ -33,6 +33,7 @@ jobs:
         env:
           KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          KAKAO_FRIEND_UUID: ${{ secrets.KAKAO_FRIEND_UUID }}
           KEEPALIVE: ${{ github.event.schedule == '17 3 * * *' && '1' || '' }}
 
       - name: 상태 저장 (새 토큰 암호화 + 마지막 글 번호)

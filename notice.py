@@ -1,9 +1,9 @@
-"""클로저스 새 공지 -> 카카오톡 '나에게 보내기' 알림.
+"""클로저스 새 공지 -> 카카오톡 알림 (봇 부계정이 본계정 친구에게 전송).
 
 사용:
   python notice.py                 # 새 글 확인 후 알림 (GitHub Actions가 실행)
   python notice.py --auth CODE     # 최초 1회: 인가 코드로 refresh token 발급
-환경변수: KAKAO_REST_KEY, KAKAO_CLIENT_SECRET, KAKAO_REFRESH_TOKEN
+환경변수: KAKAO_REST_KEY, KAKAO_CLIENT_SECRET, KAKAO_REFRESH_TOKEN(부계정), KAKAO_FRIEND_UUID(본계정)
 """
 import json, os, re, sys, urllib.parse, urllib.request
 from pathlib import Path
@@ -49,8 +49,9 @@ def get_access():
 def send(access, text, link):
     template = {"object_type": "text", "text": text[:200],
                 "link": {"web_url": link, "mobile_web_url": link}, "button_title": "공지 보기"}
-    http("https://kapi.kakao.com/v2/api/talk/memo/default/send",
-         {"template_object": json.dumps(template, ensure_ascii=False)},
+    http("https://kapi.kakao.com/v1/api/talk/friends/message/default/send",
+         {"receiver_uuids": json.dumps([os.environ["KAKAO_FRIEND_UUID"]]),
+          "template_object": json.dumps(template, ensure_ascii=False)},
          {"Authorization": f"Bearer {access}"})
 
 
