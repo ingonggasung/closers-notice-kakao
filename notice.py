@@ -11,6 +11,7 @@ from pathlib import Path
 NEWS_URL = "https://www.naddic.co.kr/ko/game/cls/news"
 BASE = "https://www.naddic.co.kr"
 CATEGORIES = {"공지사항", "점검", "업데이트", "GM노트"}  # 이벤트, 상품도 원하면 추가
+EDIT_WATCH = 5  # 수정 여부를 확인할 최신 글 개수
 REDIRECT_URI = "https://localhost"
 STATE = Path(__file__).with_name("state.json")
 OLD_STATE = Path(__file__).with_name("last_seen.txt")
@@ -116,9 +117,10 @@ def main():
     old_text, new_text = state.get("text", {}), {}
     access = None
     try:
-        # ponytail: 목록 첫 페이지의 알림 대상 글(~10개)을 5분마다 전부 다시 받음. 부담되면 최신 N개로 줄일 것
+        # 1분마다 돌아서 사이트 부담을 줄이려고, 수정 확인은 최신 EDIT_WATCH개만 (새 글은 항상 확인)
+        recent = sorted(i[0] for i in items if i[1] in CATEGORIES)[-EDIT_WATCH:]
         for no, cat, title, link in sorted(items):
-            if cat not in CATEGORIES:
+            if cat not in CATEGORIES or (no <= state["last"] and no not in recent):
                 state["last"] = max(state["last"], no)
                 continue
             text = page_text(title, http(link))
