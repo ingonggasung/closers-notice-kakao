@@ -1,0 +1,48 @@
+name: notice
+on:
+  schedule:
+    - cron: "*/15 * * * *"  # 공지 확인 (GitHub 사정으로 늦게 돌 수 있음)
+    - cron: "17 3 * * *"    # 하루 1번 토큰 갱신
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: notice
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      STATE_KEY: ${{ secrets.STATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: refresh token 불러오기 (token.enc가 있으면 그게 최신)
+        env:
+          SECRET_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
+        run: |
+          t="$SECRET_TOKEN"
+          if [ -f token.enc ]; then
+            t=$(openssl enc -d -aes-256-cbc -pbkdf2 -in token.enc -pass env:STATE_KEY)
+          fi
+          echo "::add-mask::$t"
+          echo "KAKAO_REFRESH_TOKEN=$t" >> "$GITHUB_ENV"
+
+      - run: python notice.py
+        env:
+          KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          KEEPALIVE: ${{ github.event.schedule == '17 3 * * *' && '1' || '' }}
+
+      - name: 상태 저장 (새 토큰 암호화 + 마지막 글 번호)
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/new_refresh_token" ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/new_refresh_token" -out token.enc -pass env:STATE_KEY
+            git add token.enc
+          fi
+          [ -f last_seen.txt ] && git add last_seen.txt
+          git diff --cached --quiet && exit 0
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -m "update state"
+          git push
