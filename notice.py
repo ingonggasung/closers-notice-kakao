@@ -5,7 +5,7 @@
   python notice.py --auth CODE     # 최초 1회: 인가 코드로 refresh token 발급
 환경변수: KAKAO_REST_KEY, KAKAO_CLIENT_SECRET, KAKAO_REFRESH_TOKEN(부계정), KAKAO_FRIEND_UUID(본계정)
 """
-import hashlib, json, os, re, sys, urllib.parse, urllib.request
+import difflib, html as html_lib, json, os, re, sys, urllib.parse, urllib.request
 from pathlib import Path
 
 NEWS_URL = "https://www.naddic.co.kr/ko/game/cls/news"
@@ -56,12 +56,43 @@ def send(access, text, link):
          {"Authorization": f"Bearer {access}"})
 
 
-def fingerprint(title, html):
-    """제목 + 본문(news-text ~ 목록 스크립트 전) 해시. 푸터 등 매번 바뀌는 부분은 제외."""
+def page_text(title, html):
+    """제목 + 본문(news-text ~ 카테고리 탭 전)을 줄 단위 텍스트로. 푸터 등 매번 바뀌는 부분은 제외."""
     body = html.split('class="news-text">', 1)[-1].split("<script", 1)[0]
+    body = re.split(r'<[^>]*id="myNewsListTab"', body, maxsplit=1)[0]
     if body == html:
         sys.exit("본문을 못 찾음: 사이트 구조가 바뀐 듯")
-    return hashlib.sha256((title + body).encode()).hexdigest()[:16]
+    body = re.sub(r'<img[^>]*src="[^"]*/([^"/]+)"[^>]*>', r"\n[이미지 \1]\n", body)  # 이미지 교체도 잡기
+    body = re.sub(r"<br\s*/?>|</(?:p|div|li|tr|h\d)>", "\n", body, flags=re.I)
+    body = html_lib.unescape(re.sub(r"<[^>]+>", "", body))
+    lines = (" ".join(l.split()) for l in body.splitlines())
+    return "\n".join([title, *filter(None, lines)])
+
+
+def describe(old, new):
+    """바뀐 부분을 사람이 읽을 줄 목록으로."""
+    o, n = old.split("\n"), new.split("\n")
+    out = [f"제목: {o[0]} → {n[0]}"] if o[0] != n[0] else []
+    for line in difflib.unified_diff(o[1:], n[1:], lineterm="", n=0):
+        if not line.startswith(("---", "+++", "@@")):
+            out.append(("➖ " if line[0] == "-" else "➕ ") + line[1:])
+    return out
+
+
+def chunks(lines, size=190, limit=4):
+    """카톡 텍스트 200자 제한에 맞춰 묶기. 너무 많으면 limit개에서 자름."""
+    msgs, cur = [], ""
+    for line in lines:
+        line = line if len(line) <= size else line[:size - 1] + "…"
+        if cur and len(cur) + 1 + len(line) > size:
+            msgs.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    msgs += [cur] if cur else []
+    if len(msgs) > limit:
+        msgs = msgs[:limit - 1] + ["…변경이 더 있어요. 공지에서 확인하세요."]
+    return msgs
 
 
 def main():
@@ -74,14 +105,15 @@ def main():
         sys.exit("공지 목록을 못 찾음: 사이트 구조가 바뀐 듯")  # 워크플로 실패 -> GitHub가 메일로 알려줌
 
     if STATE.exists():
-        state = json.loads(STATE.read_text())
+        state = json.loads(STATE.read_text(encoding="utf-8"))
     elif OLD_STATE.exists():  # 예전 last_seen.txt에서 이전
         state = {"last": int(OLD_STATE.read_text()), "hash": {}}
         OLD_STATE.unlink()
     else:  # 첫 실행: 기존 글로 알림 폭탄 방지
         state = {"last": max(i[0] for i in items), "hash": {}}
 
-    old_hash, new_hash = state["hash"], {}
+    state.pop("hash", None)  # 예전 형식(해시) 정리 -> 첫 실행 때 텍스트로 조용히 다시 기록
+    old_text, new_text = state.get("text", {}), {}
     access = None
     try:
         # ponytail: 목록 첫 페이지의 알림 대상 글(~10개)을 5분마다 전부 다시 받음. 부담되면 최신 N개로 줄일 것
@@ -89,23 +121,26 @@ def main():
             if cat not in CATEGORIES:
                 state["last"] = max(state["last"], no)
                 continue
-            h = fingerprint(title, http(link))
+            text = page_text(title, http(link))
+            prev = old_text.get(str(no))
             if no > state["last"]:
-                msg = f"[클로저스 {cat}]\n{title}"
-            elif str(no) in old_hash and old_hash[str(no)] != h:
-                msg = f"[클로저스 {cat} 수정]\n{title}"
+                msgs = [f"[클로저스 {cat}]\n{title}"]
+            elif prev is not None and prev != text:
+                msgs = [f"[클로저스 {cat} 수정]\n{title}"]
+                details = chunks(describe(prev, text))
+                msgs += [f"수정 내용 ({i}/{len(details)})\n{d}" for i, d in enumerate(details, 1)]
             else:
-                msg = None  # 변화 없음, 또는 처음 기록하는 기존 글
-            if msg:
+                msgs = []  # 변화 없음, 또는 처음 기록하는 기존 글
+            for m in msgs:
                 access = access or get_access()
-                send(access, msg, link)
-            new_hash[str(no)] = h  # 보낸 것까지만 저장 -> 실패하면 다음 실행 때 재시도
+                send(access, m, link)
+            new_text[str(no)] = text  # 보낸 것까지만 저장 -> 실패하면 다음 실행 때 재시도
             state["last"] = max(state["last"], no)
     finally:
-        # 이번에 못 본 글의 해시는 유지(실패 시 재시도용), 목록에서 빠진 글은 정리
+        # 이번에 못 본 글은 유지(실패 시 재시도용), 목록에서 빠진 글은 정리
         on_page = {str(i[0]) for i in items}
-        state["hash"] = {k: v for k, v in {**old_hash, **new_hash}.items() if k in on_page}
-        STATE.write_text(json.dumps(state, indent=1))
+        state["text"] = {k: v for k, v in {**old_text, **new_text}.items() if k in on_page}
+        STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
