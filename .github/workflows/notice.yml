@@ -16,7 +16,7 @@ jobs:
     env:
       STATE_KEY: ${{ secrets.STATE_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: refresh token 불러오기 (token.enc가 있으면 그게 최신)
         env:
