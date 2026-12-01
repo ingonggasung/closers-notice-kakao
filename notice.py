@@ -5,7 +5,7 @@
   python notice.py --auth CODE     # 최초 1회: 인가 코드로 refresh token 발급
 환경변수: KAKAO_REST_KEY, KAKAO_CLIENT_SECRET, KAKAO_REFRESH_TOKEN(부계정), KAKAO_FRIEND_UUID(본계정)
 """
-import difflib, html as html_lib, json, os, re, sys, urllib.parse, urllib.request
+import difflib, html as html_lib, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 NEWS_URL = "https://www.naddic.co.kr/ko/game/cls/news"
@@ -149,4 +149,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--auth":
         print(kakao_token(grant_type="authorization_code", redirect_uri=REDIRECT_URI, code=sys.argv[2]))
     else:
-        main()
+        try:
+            main()
+        except (urllib.error.URLError, TimeoutError) as e:  # HTTPError 포함
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500:
+                raise  # 4xx(토큰 만료 등)는 진짜 문제 -> 실패 메일
+            print("일시적 오류, 다음 실행 때 재시도:", e)  # 5xx/타임아웃은 1분 뒤 다시 돌므로 조용히 넘김
